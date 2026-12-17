@@ -131,9 +131,13 @@ function cartTotal(){var t=0,c=0,lines=[],sh=curShop();sh.items.forEach(function
 /* Messaging and shop menus through the free ntfy.sh relay */
 function topic(c){return "printpay-"+String(c).toLowerCase().replace(/[^a-z0-9]/g,"")}
 function menuTopic(c){return topic(c)+"-menu"}
+async function post(t,title,body,tags){
+ var r=await fetch("https://ntfy.sh/"+t+"?title="+encodeURIComponent(title)+(tags?"&tags="+tags:""),{method:"POST",body:body});
+ if(!r.ok){var er=new Error("http");er.status=r.status;throw er}
+}
+function why(e){return e&&e.status?(e.status===429?"The free relay is busy. Try again in a few minutes.":"The relay refused it (error "+e.status+")."):"Can’t reach ntfy.sh. Your network, a firewall or a browser extension such as an ad blocker may be blocking it."}
 async function notify(code,amt,lines,cid){
- var r=await fetch("https://ntfy.sh/",{method:"POST",body:JSON.stringify({topic:topic(code),title:fmt(amt)+" received",message:"From customer "+cid+": "+lines.join(", "),tags:["moneybag"]})});
- if(!r.ok)throw new Error("send");
+ await post(topic(code),fmt(amt)+" received","From customer "+cid+": "+lines.join(", "),"moneybag");
 }
 async function syncMenu(quiet,force){
  var sh=S.shop;if(!sh)return;
@@ -144,12 +148,11 @@ async function syncMenu(quiet,force){
   sh.items.forEach(function(x){var a=[x.id,x.n,x.p,x.i],t=cur.concat([a]);if(cur.length&&new Blob([msg(t,0,99)]).size>3500){parts.push(cur);cur=[a]}else cur=t});
   parts.push(cur);
   for(var k=0;k<parts.length;k++){
-   var r=await fetch("https://ntfy.sh/",{method:"POST",body:JSON.stringify({topic:menuTopic(sh.code),title:"Printpay menu",message:msg(parts[k],k,parts.length)})});
-   if(!r.ok){var er=new Error("x");er.status=r.status;throw er}
+   await post(menuTopic(sh.code),"Printpay menu",msg(parts[k],k,parts.length));
   }
   sh.pub=Date.now();save();
   if(!quiet)toast("Menu published. It stays available for a couple of hours.");
- }catch(e){if(!quiet)toast(e&&e.status===429?"The free relay is busy. Try again in a few minutes.":"Couldn’t publish. Check your internet.")}
+ }catch(e){if(!quiet)toast("Couldn’t publish. "+why(e))}
 }
 async function loadShop(code,quiet){
  code=String(code||"").trim().toLowerCase();
@@ -176,7 +179,7 @@ async function loadShop(code,quiet){
   cart={};
   S.visit={code:code,name:String(f.n).slice(0,30),e:String(f.e).slice(0,8),ty:f.ty,items:items,v:best.v};
   S.sel="live";S.code=code;save();render();toast("Loaded "+S.visit.name);
- }catch(e){toast("Couldn’t reach the internet")}
+ }catch(e){toast("Couldn’t load the menu. "+why(e))}
 }
 function photo(file){return new Promise(function(res,rej){
  var fr=new FileReader();
@@ -438,7 +441,7 @@ document.addEventListener("click",function(e){
   S.shop.v=Date.now();draft={id:null,n:"",p:"",i:"🛍️"};save();render();toast("Item saved");syncMenu(true,true);
  }
  if(act==="canceledit"){draft={id:null,n:"",p:"",i:"🛍️"};render()}
- if(act==="test"){notify(S.shop.code,150,["Test item ×1"],"TEST").then(function(){toast("Test payment sent")}).catch(function(){toast("Couldn’t reach the internet")})}
+ if(act==="test"){notify(S.shop.code,150,["Test item ×1"],"TEST").then(function(){toast("Test payment sent")}).catch(function(e){toast("Couldn’t send. "+why(e))})}
 });
 render();listen();
 if(S.role==="shop"&&S.shop)syncMenu(true);
