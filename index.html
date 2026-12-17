@@ -82,7 +82,7 @@ nav .in{pointer-events:auto;display:flex;gap:4px;width:100%;max-width:456px;padd
 <nav><div class="in" id="tabs"></div></nav>
 <div id="modal"></div>
 <script>
-var KEY="printpay-v2"+(location.hash==="#shop"?"-shop":"");
+var KEY="printpay-v2";
 var AL="abcdefghjkmnpqrstuvwxyz23456789";
 function rid(n){var s="";for(var i=0;i<n;i++)s+=AL.charAt(Math.floor(Math.random()*AL.length));return s}
 function defaults(){return{bal:5000,enrolled:false,cred:null,demo:false,tx:[],role:"customer",code:"",shop:null,inbox:[],lastT:0,cid:rid(4).toUpperCase()}}
@@ -105,22 +105,9 @@ function cartTotal(){var t=0,c=0,names={},lines=[];SHOPS.forEach(function(s,si){
 
 /* Shop messaging through the free ntfy.sh relay */
 function topic(c){return "printpay-"+String(c).toLowerCase().replace(/[^a-z0-9]/g,"")}
-var bc=null;try{bc=new BroadcastChannel("printpay")}catch(e){}
-function localSend(code,amt,lines,cid){
- if(!bc)return;
- try{bc.postMessage({topic:topic(code),title:fmt(amt)+" received",message:"From customer "+cid+": "+lines.join(", "),id:"l"+Date.now()+rid(4),time:Math.floor(Date.now()/1000)})}catch(e){}
-}
-if(bc)bc.onmessage=function(ev){var m=ev.data;if(S.role!=="shop"||!S.shop||!m||m.topic!==topic(S.shop.code))return;onMsg({data:JSON.stringify({event:"message",id:m.id,time:m.time,title:m.title,message:m.message})})};
-/* Returns true if the internet relay got it; otherwise falls back to other tabs on this device */
 async function notify(code,amt,lines,cid){
- var ctl=window.AbortController?new AbortController():null,to=setTimeout(function(){if(ctl)ctl.abort()},5000),ok=false;
- try{
-  var r=await fetch("https://ntfy.sh/",{method:"POST",body:JSON.stringify({topic:topic(code),title:fmt(amt)+" received",message:"From customer "+cid+": "+lines.join(", "),tags:["moneybag"]}),signal:ctl?ctl.signal:undefined});
-  ok=r.ok;
- }catch(e){ok=false}
- clearTimeout(to);
- if(!ok)localSend(code,amt,lines,cid);
- return ok;
+ var r=await fetch("https://ntfy.sh/",{method:"POST",body:JSON.stringify({topic:topic(code),title:fmt(amt)+" received",message:"From customer "+cid+": "+lines.join(", "),tags:["moneybag"]})});
+ if(!r.ok)throw new Error("send");
 }
 var es=null,online=false;
 function listen(){
@@ -189,7 +176,7 @@ function render(){
   if(!S.shop){
    h+='<h1>Open your shop</h1><div style="height:10px"></div><div class="card"><b>Set up your shop</b><div class="muted">You’ll get a code to give your customers.</div><input class="inp" id="sname" placeholder="Shop name" maxlength="30" autocomplete="off"><button class="btn" data-act="mkshop" style="width:100%">Create shop code</button></div>';
   }else{
-   h+='<div class="hero"><span class="fpbg">'+FP+'</span><div class="lbl">'+esc(S.shop.name)+' · received today</div><p class="bal">'+fmt(todayTotal())+'</p><div class="lbl" style="margin-top:8px">'+(online?"● Listening for payments":"● Listening on this device · online link connecting…")+'</div></div>';
+   h+='<div class="hero"><span class="fpbg">'+FP+'</span><div class="lbl">'+esc(S.shop.name)+' · received today</div><p class="bal">'+fmt(todayTotal())+'</p><div class="lbl" style="margin-top:8px">'+(online?"● Listening for payments":"Connecting…")+'</div></div>';
    h+='<div class="card" style="margin-top:12px"><div class="muted">Shop code. Customers type this to pay you.</div><div class="code">'+esc(S.shop.code)+'</div></div>';
    h+='<h2>Payments</h2>'+inboxList();
    h+='<button class="btn ghost" data-act="test" style="width:100%">Send a test payment</button>';
@@ -287,11 +274,11 @@ async function scanned(){
  }
  var ct=cartTotal();
  if(ct.t>S.bal){drawSheet("Not enough balance. Add "+fmt(ct.t-S.bal)+" in Wallet.","bad");return}
- var sent=await notify(S.code,ct.t,ct.lines,S.cid);
+ try{await notify(S.code,ct.t,ct.lines,S.cid)}catch(e){drawSheet("Couldn’t reach the shop. Check your internet. No money was taken.","bad");return}
  S.bal=Math.round((S.bal-ct.t)*100)/100;
  S.tx.unshift({name:ct.shops.join(", "),amt:-ct.t,t:Date.now()});save();
  cart={};
- s.done=true;s.doneTitle="Payment complete";s.doneText=fmt(ct.t)+" paid to "+esc(ct.shops.join(", "))+". "+(sent?"The shop has been notified.":"The online alert didn’t go out, so only a shop open in this browser was alerted.")+" New balance "+fmt(S.bal)+".";
+ s.done=true;s.doneTitle="Payment complete";s.doneText=fmt(ct.t)+" paid to "+esc(ct.shops.join(", "))+". The shop has been notified. New balance "+fmt(S.bal)+".";
  drawSheet();
 }
 
@@ -317,7 +304,7 @@ document.addEventListener("click",function(e){
  if(act==="tocust"){S.role="customer";tab="wallet";save();if(es){es.close();es=null}window.scrollTo(0,0);render()}
  if(act==="mkshop"){var nm=($("sname").value||"").trim()||"My shop";S.shop={name:nm,code:rid(8)};S.inbox=[];S.lastT=Math.floor(Date.now()/1000);save();render();listen()}
  if(act==="newcode"){S.shop.code=rid(8);S.inbox=[];S.lastT=Math.floor(Date.now()/1000);save();render();listen();toast("New shop code made")}
- if(act==="test"){notify(S.shop.code,150,["Test item ×1"],"TEST").then(function(ok){toast(ok?"Test payment sent":"Sent on this device only (no internet link)")})}
+ if(act==="test"){notify(S.shop.code,150,["Test item ×1"],"TEST").then(function(){toast("Test payment sent")}).catch(function(){toast("Couldn’t reach the internet")})}
 });
 render();listen();
 </script>
