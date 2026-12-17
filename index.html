@@ -66,6 +66,8 @@ h2{font-size:19px;font-weight:700;margin:26px 0 10px;display:flex;align-items:ce
 .pal button[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
 .mini{font:inherit;font-weight:600;font-size:13px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:10px;padding:7px 11px;cursor:pointer;display:inline-block}
 .mini.d{color:var(--bad)}
+.shoprow{display:flex;gap:8px;overflow-x:auto;padding:4px 0 6px}
+.shoprow .typebtn{flex:none;min-width:104px}
 .paybar{position:fixed;left:0;right:0;bottom:calc(88px + env(safe-area-inset-bottom,0px));padding:10px 16px;max-width:480px;margin:0 auto}
 .paybar .btn{width:100%;padding:16px;font-size:17px;border-radius:18px;box-shadow:0 12px 28px var(--glow)}
 nav{position:fixed;left:0;right:0;bottom:0;padding:0 12px calc(10px + env(safe-area-inset-bottom,0px));display:flex;justify-content:center;pointer-events:none}
@@ -95,7 +97,7 @@ nav .in{pointer-events:auto;display:flex;gap:4px;width:100%;max-width:456px;padd
 var KEY="printpay-v2";
 var AL="abcdefghjkmnpqrstuvwxyz23456789";
 function rid(n){var s="";for(var i=0;i<n;i++)s+=AL.charAt(Math.floor(Math.random()*AL.length));return s}
-function defaults(){return{bal:5000,enrolled:false,cred:null,demo:false,tx:[],role:"customer",code:"",visit:null,shop:null,inbox:[],lastT:0,cid:rid(4).toUpperCase()}}
+function defaults(){return{bal:5000,enrolled:false,cred:null,demo:false,tx:[],role:"customer",code:"",visit:null,sel:"grocery",shop:null,inbox:[],lastT:0,cid:rid(4).toUpperCase()}}
 var S=defaults();
 try{var raw=localStorage.getItem(KEY);if(raw)S=Object.assign(S,JSON.parse(raw))}catch(e){}
 if(S.shop&&!S.shop.items){S.shop.type="custom";S.shop.e="🏪";S.shop.items=[];S.shop.v=Date.now()}
@@ -118,7 +120,13 @@ var TYPES=[
 ];
 function ago(t){var m=Math.round((Date.now()-t)/60000);if(m<1)return "Just now";if(m<60)return m+" min ago";var h=Math.round(m/60);if(h<24)return h+" h ago";return new Date(t).toLocaleDateString()}
 function toast(m){var d=document.createElement("div");d.className="toast";d.textContent=m;document.body.appendChild(d);setTimeout(function(){d.remove()},2800)}
-function cartTotal(){var t=0,c=0,lines=[],vs=S.visit;if(vs)vs.items.forEach(function(it){var q=cart[it.id]||0;if(q){t+=q*it.p;c+=q;lines.push(it.n+" ×"+q)}});return{t:Math.round(t*100)/100,c:c,shops:(vs&&c)?[vs.name]:[],lines:lines}}
+function curShop(){
+ if(S.sel==="live"&&S.visit)return{name:S.visit.name,e:S.visit.e,items:S.visit.items};
+ var T=TYPES.filter(function(x){return x.k===S.sel})[0]||TYPES[0];
+ return{name:T.n,e:T.e,items:T.items.map(function(a,i){return{id:"b"+i,n:a[0],p:a[1],i:a[2]}})};
+}
+function shopCode(){var c=String(S.code||"").trim().toLowerCase();return c.length>=6?c:""}
+function cartTotal(){var t=0,c=0,lines=[],sh=curShop();sh.items.forEach(function(it){var q=cart[it.id]||0;if(q){t+=q*it.p;c+=q;lines.push(it.n+" ×"+q)}});return{t:Math.round(t*100)/100,c:c,shops:c?[sh.name]:[],lines:lines}}
 
 /* Messaging and shop menus through the free ntfy.sh relay */
 function topic(c){return "printpay-"+String(c).toLowerCase().replace(/[^a-z0-9]/g,"")}
@@ -129,7 +137,7 @@ async function notify(code,amt,lines,cid){
 }
 async function syncMenu(quiet,force){
  var sh=S.shop;if(!sh)return;
- if(!force&&Date.now()-(sh.pub||0)<3600000)return;
+ if(!force&&Date.now()-(sh.pub||0)<5400000)return;
  try{
   var parts=[],cur=[];
   var msg=function(items,i,of){return JSON.stringify({v:sh.v,i:i,of:of,n:sh.name,e:sh.e,ty:sh.type,it:items})};
@@ -137,17 +145,19 @@ async function syncMenu(quiet,force){
   parts.push(cur);
   for(var k=0;k<parts.length;k++){
    var r=await fetch("https://ntfy.sh/",{method:"POST",body:JSON.stringify({topic:menuTopic(sh.code),title:"Printpay menu",message:msg(parts[k],k,parts.length)})});
-   if(!r.ok)throw new Error("x");
+   if(!r.ok){var er=new Error("x");er.status=r.status;throw er}
   }
   sh.pub=Date.now();save();
-  if(!quiet)toast("Menu published. Customers can see it now.");
- }catch(e){if(!quiet)toast("Couldn’t publish. Check your internet.")}
+  if(!quiet)toast("Menu published. It stays available for a couple of hours.");
+ }catch(e){if(!quiet)toast(e&&e.status===429?"The free relay is busy. Try again in a few minutes.":"Couldn’t publish. Check your internet.")}
 }
 async function loadShop(code,quiet){
  code=String(code||"").trim().toLowerCase();
- if(code.length<6){if(!quiet)toast("Enter the shop’s code first");return}
+ if(code.length<6){toast("Enter the shop’s code first");return}
  try{
   var r=await fetch("https://ntfy.sh/"+menuTopic(code)+"/json?poll=1&since=all");
+  if(r.status===429){toast("The free relay is busy. Try again in a few minutes.");return}
+  if(!r.ok){toast("Couldn’t load the menu (error "+r.status+").");return}
   var txt=await r.text(),snaps={};
   txt.split("\n").forEach(function(l){
    if(!l)return;
@@ -160,13 +170,13 @@ async function loadShop(code,quiet){
    if(ok){best={v:v,g:g,of:of};return true}
    return false;
   });
-  if(!best){if(!quiet)toast("Shop not found. Check the code, and ask the shopkeeper to open their app.");return}
+  if(!best){toast("No menu found for that code. Ask the shopkeeper to open their app and tap Publish menu again. You can still pay them with this code.");return}
   var f=best.g[0],items=[];
   for(var i=0;i<best.of;i++)best.g[i].it.forEach(function(a){if(items.length<60&&okImg(a[3])&&Number(a[2])>0)items.push({id:String(a[0]).slice(0,20),n:String(a[1]).slice(0,40),p:Number(a[2]),i:a[3]})});
-  if(!S.visit||S.visit.code!==code)cart={};
+  cart={};
   S.visit={code:code,name:String(f.n).slice(0,30),e:String(f.e).slice(0,8),ty:f.ty,items:items,v:best.v};
-  S.code=code;save();render();
- }catch(e){if(!quiet)toast("Couldn’t reach the internet")}
+  S.sel="live";S.code=code;save();render();toast("Loaded "+S.visit.name);
+ }catch(e){toast("Couldn’t reach the internet")}
 }
 function photo(file){return new Promise(function(res,rej){
  var fr=new FileReader();
@@ -232,14 +242,14 @@ function render(){
   h+='<h2>Recent</h2>'+txList(S.tx.slice(0,3));
  }
  if(tab==="pay"){
-  h+='<h1>Shop</h1><p class="muted" style="margin:0 0 14px">Enter the shop’s code to see what it sells.</p>';
-  h+='<div class="card"><b>Shop code</b><div class="muted">Ask the shopkeeper for their code.</div><input class="inp" id="code" value="'+esc(S.code)+'" placeholder="for example k7m2q9xd" autocapitalize="off" autocomplete="off" spellcheck="false"><button class="btn" data-act="open" style="width:100%">Open shop</button></div>';
-  var vs=S.visit;
-  if(vs){
-   h+='<h2><span class="badge">'+imgHtml(vs.e)+'</span>'+esc(vs.name)+'</h2>';
-   if(!vs.items.length)h+='<div class="card muted">This shop has no items yet.</div>';
-   else h+='<div class="card">'+vs.items.map(function(it){var q=cart[it.id]||0;return itemRow(it,'<div class="qty"><button data-q="'+esc(it.id)+'" data-d="-1" aria-label="Remove one '+esc(it.n)+'">−</button><span>'+q+'</span><button class="up" data-q="'+esc(it.id)+'" data-d="1" aria-label="Add one '+esc(it.n)+'">+</button></div>')}).join("")+'</div>';
-  }
+  var cs=curShop(),opts=TYPES.map(function(t){return{k:t.k,e:t.e,n:t.n}});
+  if(S.visit)opts.push({k:"live",e:S.visit.e,n:S.visit.name});
+  h+='<h1>Shop</h1><p class="muted" style="margin:0 0 10px">Pick a shop, add items and pay with your fingerprint.</p>';
+  h+='<div class="shoprow">'+opts.map(function(t){return '<button class="typebtn" data-shop="'+esc(t.k)+'" aria-pressed="'+(S.sel===t.k)+'"><span>'+imgHtml(t.e)+'</span>'+esc(t.n)+'</button>'}).join("")+'</div>';
+  h+='<h2><span class="badge">'+imgHtml(cs.e)+'</span>'+esc(cs.name)+'</h2>';
+  if(!cs.items.length)h+='<div class="card muted">This shop has no items yet.</div>';
+  else h+='<div class="card">'+cs.items.map(function(it){var q=cart[it.id]||0;return itemRow(it,'<div class="qty"><button data-q="'+esc(it.id)+'" data-d="-1" aria-label="Remove one '+esc(it.n)+'">−</button><span>'+q+'</span><button class="up" data-q="'+esc(it.id)+'" data-d="1" aria-label="Add one '+esc(it.n)+'">+</button></div>')}).join("")+'</div>';
+  h+='<div class="card"><b>Paying a real shopkeeper? (optional)</b><div class="muted">Enter their shop code so their phone gets the payment alert. You can skip this.</div><input class="inp" id="code" value="'+esc(S.code)+'" placeholder="for example k7m2q9xd" autocapitalize="off" autocomplete="off" spellcheck="false"><button class="btn ghost" data-act="open" style="width:100%">Load their menu</button></div>';
  }
  if(tab==="activity"){h+='<h1>Activity</h1><div style="height:10px"></div>'+txList(S.tx)}
  if(tab==="security"){
@@ -275,7 +285,7 @@ function render(){
   h+='<h1>Shop</h1><div style="height:10px"></div>';
   if(S.shop){
    h+='<div class="card"><b>'+esc(S.shop.e)+' '+esc(S.shop.name)+'</b><div class="muted">Code <span class="code sm">'+esc(S.shop.code)+'</span></div><button class="btn" data-act="republish" style="margin-top:10px;width:100%">Publish menu again</button><button class="btn ghost" data-act="newcode" style="margin-top:8px;width:100%">Make a new code</button></div>';
-   h+='<div class="card"><b>Keep your menu online</b><p class="muted" style="margin:6px 0 0">Customers get your menu through a free relay that keeps it for about 12 hours. Opening this app in shop mode refreshes it, so open it at least once a day.</p></div>';
+   h+='<div class="card"><b>Keep your menu online</b><p class="muted" style="margin:6px 0 0">Customers can load your menu by your shop code through a free relay that only keeps it for a couple of hours. Opening this app in shop mode refreshes it, and you can tap Publish menu again any time. Customers can always pay you with your code, even if the menu has expired.</p></div>';
    h+='<div class="card"><b>Alerts while the app is closed</b><p class="muted" style="margin:6px 0 0">This page only alerts you while it’s open and your screen is on. For alerts in the background, install the free ntfy app and subscribe to the topic <b>'+esc(topic(S.shop.code))+'</b>.</p></div>';
   }else h+='<div class="card muted">Set up your shop in the Payments tab first.</div>';
   h+='<button class="btn ghost" data-act="tocust" style="width:100%;margin-bottom:10px">Switch to customer mode</button><button class="btn danger" data-act="reset" style="width:100%">Reset app</button>';
@@ -363,13 +373,14 @@ async function scanned(){
   s.done=true;s.doneTitle="Fingerprint registered";s.doneText="You can now pay by holding your finger on the scanner.";drawSheet();return;
  }
  var ct=cartTotal();
- if(!S.visit||!ct.c){drawSheet("Your cart is empty. Close this and add items.","bad");return}
+ if(!ct.c){drawSheet("Your cart is empty. Close this and add items.","bad");return}
  if(ct.t>S.bal){drawSheet("Not enough balance. Add "+fmt(ct.t-S.bal)+" in Wallet.","bad");return}
- try{await notify(S.visit.code,ct.t,ct.lines,S.cid)}catch(e){drawSheet("Couldn’t reach the shop. Check your internet. No money was taken.","bad");return}
+ var code=shopCode(),sent="";
+ if(code){try{await notify(code,ct.t,ct.lines,S.cid);sent=" The shopkeeper has been notified."}catch(e){sent=" The shopkeeper couldn’t be reached, so they weren’t notified."}}
  S.bal=Math.round((S.bal-ct.t)*100)/100;
  S.tx.unshift({name:ct.shops.join(", "),amt:-ct.t,t:Date.now()});save();
  cart={};
- s.done=true;s.doneTitle="Payment complete";s.doneText=fmt(ct.t)+" paid to "+esc(ct.shops.join(", "))+". The shop has been notified. New balance "+fmt(S.bal)+".";
+ s.done=true;s.doneTitle="Payment complete";s.doneText=fmt(ct.t)+" paid to "+esc(ct.shops.join(", "))+"."+sent+" New balance "+fmt(S.bal)+".";
  drawSheet();
 }
 
@@ -388,12 +399,13 @@ document.addEventListener("change",function(e){
 });
 document.addEventListener("visibilitychange",function(){if(!document.hidden&&S.role==="shop")listen()});
 document.addEventListener("click",function(e){
- var b=e.target.closest("[data-tab],[data-add],[data-q],[data-act],[data-emo],[data-edit],[data-del],[data-type]");if(!b)return;
- if(b.dataset.tab){tab=b.dataset.tab;window.scrollTo(0,0);render();if(tab==="pay"&&S.visit)loadShop(S.visit.code,true);return}
+ var b=e.target.closest("[data-tab],[data-add],[data-q],[data-act],[data-emo],[data-edit],[data-del],[data-type],[data-shop]");if(!b)return;
+ if(b.dataset.tab){tab=b.dataset.tab;window.scrollTo(0,0);render();return}
  if(b.dataset.add){var a=+b.dataset.add;S.bal+=a;S.tx.unshift({name:"Added money",amt:a,t:Date.now()});save();render();toast("Added "+fmt(a));return}
  if(b.dataset.q){var k=b.dataset.q,q=Math.max(0,(cart[k]||0)+ +b.dataset.d);cart[k]=q;render();return}
  if(b.dataset.emo){draft.i=b.dataset.emo;render();return}
  if(b.dataset.type){tmp.type=b.dataset.type;render();return}
+ if(b.dataset.shop){S.sel=b.dataset.shop;cart={};save();render();return}
  if(b.dataset.edit){var it=S.shop.items.filter(function(x){return x.id===b.dataset.edit})[0];if(it){draft={id:it.id,n:it.n,p:String(it.p),i:it.i};render();window.scrollTo(0,0)}return}
  if(b.dataset.del){S.shop.items=S.shop.items.filter(function(x){return x.id!==b.dataset.del});S.shop.v=Date.now();save();render();toast("Item removed");syncMenu(true,true);return}
  var act=b.dataset.act;
@@ -401,8 +413,8 @@ document.addEventListener("click",function(e){
  if(act==="open")loadShop(S.code);
  if(act==="pay"){
   if(!S.enrolled){toast("Register your fingerprint first");tab="security";render();return}
-  if(!S.visit){toast("Open a shop first");return}
-  var ct=cartTotal();openSheet({mode:"pay",title:"Pay "+fmt(ct.t),sub:"To "+esc(S.visit.name)+" (code "+esc(S.visit.code)+")"+(S.demo?". Hold to confirm.":". Confirm with your fingerprint.")});
+  if(!cartTotal().c){toast("Add something to your cart first");return}
+  var ct=cartTotal();openSheet({mode:"pay",title:"Pay "+fmt(ct.t),sub:"To "+esc(curShop().name)+(shopCode()?" (code "+esc(shopCode())+")":"")+(S.demo?". Hold to confirm.":". Confirm with your fingerprint.")});
  }
  if(act==="close")closeSheet();
  if(act==="demo"){S.demo=!S.demo;S.enrolled=false;S.cred=null;save();render();toast("Register your fingerprint again")}
