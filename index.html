@@ -19,6 +19,9 @@ body{margin:0;min-height:100vh;color:var(--ink);font:16px/1.45 "Bricolage Grotes
 .brand b{font-size:20px;letter-spacing:-.3px}
 .logo{width:36px;height:36px;border-radius:12px;background:var(--grad);color:#fff;display:grid;place-items:center;box-shadow:0 6px 16px var(--glow)}
 .logo svg{width:22px;height:22px;display:block}
+.fsb{margin-left:8px;width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;flex:none;display:grid;place-items:center;padding:0}
+.fsb svg{width:18px;height:18px}
+.fsb:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .pill{margin-left:auto;font-size:12px;font-weight:600;padding:5px 11px;border-radius:99px;background:var(--surface);border:1px solid var(--line);color:var(--muted)}
 h1{font-size:30px;font-weight:800;letter-spacing:-1px;margin:0 0 6px}
 h2{font-size:19px;font-weight:700;margin:26px 0 10px;display:flex;align-items:center;gap:10px}
@@ -90,6 +93,15 @@ var S=defaults();
 try{var raw=localStorage.getItem(KEY);if(raw)S=Object.assign(S,JSON.parse(raw))}catch(e){}
 if(location.hash==="#shop")S.role="shop";
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function inFs(){return !!(document.fullscreenElement||document.webkitFullscreenElement)}
+function toggleFs(){
+ var el=document.documentElement;
+ if(inFs()){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}
+ var rq=el.requestFullscreen||el.webkitRequestFullscreen;
+ if(!rq){toast("Full screen isn’t supported here. Try pressing F11, or on a phone use Add to Home screen.");return}
+ var p=rq.call(el);
+ if(p&&p.catch)p.catch(function(){toast("Full screen was blocked. Try pressing F11.")});
+}
 var $=function(id){return document.getElementById(id)};
 var fmt=function(n){return "₹"+n.toLocaleString("en-IN",{minimumFractionDigits:0,maximumFractionDigits:2})};
 function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
@@ -151,7 +163,7 @@ function render(){
  var shop=S.role==="shop";
  var tabs=shop?[["inbox","Payments","inbox"],["setup","Shop","setup"]]:[["wallet","Wallet","wallet"],["pay","Shop","pay"],["activity","Activity","activity"],["security","Security","security"]];
  $("tabs").innerHTML=tabs.map(function(t){return '<button class="tab" data-tab="'+t[0]+'"'+(tab===t[0]?' aria-current="page"':'')+'>'+ico(t[2])+'<span>'+t[1]+'</span></button>'}).join("");
- var v=$("view"),h='<div class="brand"><span class="logo">'+FP+'</span><b>Printpay</b><span class="pill">'+(shop?"Shop mode":"Customer")+'</span></div>';
+ var v=$("view"),h='<div class="brand"><span class="logo">'+FP+'</span><b>Printpay</b><span class="pill">'+(shop?"Shop mode":"Customer")+'</span><button class="fsb" data-act="fs" aria-label="'+(inFs()?"Exit full screen":"Go full screen")+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+(inFs()?'<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>':'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>')+'</svg></button></div>';
  if(tab==="wallet"){
   h+='<div class="hero"><span class="fpbg">'+FP+'</span><div class="lbl">Available balance</div><p class="bal">'+fmt(S.bal)+'</p><div class="chips"><button class="btn glass" data-add="500">Add ₹500</button><button class="btn glass" data-add="1000">Add ₹1,000</button><button class="btn glass" data-add="2000">Add ₹2,000</button></div></div>';
   if(!S.enrolled)h+='<div class="banner"><b>Set up fingerprint pay</b><div class="muted">Register once with your phone’s fingerprint sensor, then confirm every payment with it.</div><button class="btn" data-act="enroll" style="margin-top:12px">Register fingerprint</button></div>';
@@ -284,6 +296,8 @@ async function scanned(){
 
 /* Events */
 document.addEventListener("input",function(e){if(e.target.id==="code"){S.code=e.target.value.trim().toLowerCase();save()}});
+document.addEventListener("fullscreenchange",function(){render()});
+document.addEventListener("webkitfullscreenchange",function(){render()});
 document.addEventListener("visibilitychange",function(){if(!document.hidden&&S.role==="shop")listen()});
 document.addEventListener("click",function(e){
  var b=e.target.closest("[data-tab],[data-add],[data-q],[data-act]");if(!b)return;
@@ -297,6 +311,7 @@ document.addEventListener("click",function(e){
   if(String(S.code||"").length<6){toast("Enter the shop’s code first");return}
   var ct=cartTotal();openSheet({mode:"pay",title:"Pay "+fmt(ct.t),sub:"To "+esc(ct.shops.join(", "))+" (code "+esc(S.code)+")"+(S.demo?". Hold to confirm.":". Confirm with your fingerprint.")});
  }
+ if(act==="fs")toggleFs();
  if(act==="close")closeSheet();
  if(act==="demo"){S.demo=!S.demo;S.enrolled=false;S.cred=null;save();render();toast("Register your fingerprint again")}
  if(act==="reset"){if(es){es.close();es=null}S=defaults();cart={};tab="wallet";save();render();toast("App reset")}
@@ -308,6 +323,5 @@ document.addEventListener("click",function(e){
 });
 render();listen();
 </script>
- https://github.com/idkp03104-dotcom/Biopay/edit/main/index.html
 </body>
 </html>
